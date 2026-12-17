@@ -12,15 +12,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.panggung.obs.NativeBridge
+import io.panggung.obs.GeneralAppSettings
 
 /**
  * Complete 13-Page OBS Studio Settings Dialog (SET-01..SET-13, VID-04..06, AUD-04..08, OUT-02..17).
+ * General, Appearance, Output, and Advanced preferences persist via AppSettingsStore (SharedPreferences).
  */
 @Composable
 fun FullObsSettingsDialog(
     currentWidth: Int,
     currentHeight: Int,
+    initialSettings: GeneralAppSettings = GeneralAppSettings(),
+    onSettingsChanged: (GeneralAppSettings) -> Unit = {},
     onApplyVideoEx: (w: Int, h: Int, fps: Int, fmt: Int, space: Int, range: Int, scale: Int) -> Unit,
     onStatus: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -28,22 +31,17 @@ fun FullObsSettingsDialog(
     val pages = listOf("General", "Appearance", "Stream", "Output", "Audio", "Video", "Hotkeys", "Access", "Advanced")
     var page by remember { mutableIntStateOf(0) }
 
-    // General / Appearance
-    var locale by remember { mutableStateOf("id-ID") }
-    var confirmStop by remember { mutableStateOf(true) }
-    var snapping by remember { mutableStateOf(true) }
-    var highContrast by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(initialSettings) }
+    fun updateSettings(next: GeneralAppSettings) {
+        settings = next
+        onSettingsChanged(next)
+    }
 
-    // Stream / Output
+    // Stream / Audio transient state
     var servicePreset by remember { mutableStateOf("YouTube RTMPS") }
     var whipToken by remember { mutableStateOf("") }
     var srtPassphrase by remember { mutableStateOf("") }
     var streamDelaySec by remember { mutableFloatStateOf(0f) }
-    var autoReconnect by remember { mutableStateOf(true) }
-    var adaptiveBitrate by remember { mutableStateOf(true) }
-    var autoResumeCrash by remember { mutableStateOf(true) }
-
-    // Audio
     var sampleRate by remember { mutableIntStateOf(48000) }
     var pttEnabled by remember { mutableStateOf(false) }
     var truePeakMeter by remember { mutableStateOf(true) }
@@ -68,18 +66,48 @@ fun FullObsSettingsDialog(
                 HorizontalDivider(color = Color(0xFF1E293B))
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (page) {
-                        0 -> { // SET-01 General
+                        0 -> { // SET-01 General (Persistent)
                             Text("Language (77 upstream locales bundled)", fontSize = 12.sp, color = Color(0xFF94A3B8))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("id-ID", "en-US", "ja-JP", "es-ES").forEach { l ->
-                                    FilterChip(selected = locale == l, onClick = { locale = l; onStatus("Locale set to $l") }, label = { Text(l, fontSize = 10.sp) })
+                                    FilterChip(
+                                        selected = settings.locale == l,
+                                        onClick = { updateSettings(settings.copy(locale = l)); onStatus("Locale saved: $l") },
+                                        label = { Text(l, fontSize = 10.sp) },
+                                    )
                                 }
                             }
-                            SettingToggle("Confirm when stopping stream/rec", confirmStop) { confirmStop = it }
-                            SettingToggle("Preview source alignment snapping", snapping) { snapping = it }
+                            SettingToggle("Save recordings to Gallery (Movies/PanggungStudio)", settings.saveToGallery) {
+                                updateSettings(settings.copy(saveToGallery = it))
+                                onStatus(if (it) "Gallery auto-save ON (Movies/PanggungStudio)" else "App folder only (Android/data/.../Movies)")
+                            }
+                            OutlinedTextField(
+                                value = settings.recordPrefix,
+                                onValueChange = { updateSettings(settings.copy(recordPrefix = it)) },
+                                label = { Text("Recording filename prefix") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                if (settings.saveToGallery) "Saved to: Gallery -> Movies/PanggungStudio (plus app Movies backup)"
+                                else "Saved to: Android/data/io.panggung.obs/files/Movies",
+                                fontSize = 10.sp,
+                                color = Color(0xFF94A3B8),
+                            )
+                            SettingToggle("Keep screen awake while Studio is open", settings.keepScreenOn) {
+                                updateSettings(settings.copy(keepScreenOn = it))
+                            }
+                            SettingToggle("Confirm when stopping stream/rec", settings.confirmStop) {
+                                updateSettings(settings.copy(confirmStop = it))
+                            }
+                            SettingToggle("Preview source alignment snapping", settings.snapping) {
+                                updateSettings(settings.copy(snapping = it))
+                            }
                         }
                         1 -> { // SET-02 Appearance
-                            SettingToggle("High-contrast preview selection borders", highContrast) { highContrast = it }
+                            SettingToggle("High-contrast preview selection borders", settings.highContrast) {
+                                updateSettings(settings.copy(highContrast = it))
+                            }
                             Text("Layout automatically adapts: Compact (Phone) / Medium (Foldable) / Expanded (Tablet & Samsung DeX)", fontSize = 11.sp, color = Color(0xFF94A3B8))
                         }
                         2 -> { // SET-03 Stream (RTMP / SRT / HLS / WHIP / OAuth)
@@ -95,7 +123,9 @@ fun FullObsSettingsDialog(
                         3 -> { // SET-04..08 Output Simple & Advanced
                             Text("Tracks 1–6: AAC 48kHz (128–320 kbps), Opus, FLAC, PCM", fontSize = 11.sp, color = Color.White)
                             Text("Formats: Hybrid MP4/MOV, MKV, FLV, MPEG-TS, HLS, Replay Buffer", fontSize = 11.sp, color = Color(0xFF94A3B8))
-                            SettingToggle("Adaptive Bitrate (RTMP/SRT congestion control)", adaptiveBitrate) { adaptiveBitrate = it }
+                            SettingToggle("Adaptive Bitrate (RTMP/SRT congestion control)", settings.adaptiveBitrate) {
+                                updateSettings(settings.copy(adaptiveBitrate = it))
+                            }
                         }
                         4 -> { // SET-09 Audio
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -135,13 +165,19 @@ fun FullObsSettingsDialog(
                             Text("F1 / F2: Switch Scene 1 / 2\nF9: Studio Mode Transition\nVolume Up: Save Replay Buffer\nUSB/BT Keyboard & Gamepad supported", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color.White)
                         }
                         7 -> { // SET-12 Accessibility
-                            SettingToggle("High Contrast Selection & Crop Guides", highContrast) { highContrast = it }
+                            SettingToggle("High Contrast Selection & Crop Guides", settings.highContrast) {
+                                updateSettings(settings.copy(highContrast = it))
+                            }
                         }
                         8 -> { // SET-13 Advanced
                             Text("Stream Delay: ${streamDelaySec.toInt()} sec", fontSize = 11.sp)
                             Slider(value = streamDelaySec, valueRange = 0f..300f, onValueChange = { streamDelaySec = it })
-                            SettingToggle("Auto-Reconnect on network drop (SRT/RTMP)", autoReconnect) { autoReconnect = it }
-                            SettingToggle("Auto-Resume stream/record after crash recovery", autoResumeCrash) { autoResumeCrash = it }
+                            SettingToggle("Auto-Reconnect on network drop (SRT/RTMP)", settings.autoReconnect) {
+                                updateSettings(settings.copy(autoReconnect = it))
+                            }
+                            SettingToggle("Auto-Resume stream/record after crash recovery", settings.autoResumeCrash) {
+                                updateSettings(settings.copy(autoResumeCrash = it))
+                            }
                         }
                     }
                 }

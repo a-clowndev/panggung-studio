@@ -107,6 +107,7 @@ struct mc_encoder {
 	bool is_hdr10;
 	bool use_p010;
 	bool use_surface;
+	bool codec_error;
 	uint32_t width;
 	uint32_t height;
 	uint32_t fps_num;
@@ -334,15 +335,37 @@ static void *mc_create_common(obs_data_t *settings, obs_encoder_t *encoder, cons
 	enc->keyint_sec = (int32_t)keyint;
 
 	bool want_hdr = hdr10 || voi->colorspace == VIDEO_CS_2100_PQ || voi->colorspace == VIDEO_CS_2100_HLG;
-	bool try_gpu_surface = !want_hdr && (strcmp(mime, "video/avc") == 0 || strcmp(mime, "video/hevc") == 0);
-
-	/* Attempt 0: TRUE Zero-Copy GPU Surface Encoding (COLOR_FormatSurface + AMediaCodec_createInputSurface) for SDR H.264/HEVC.
-	 * Attempts 1-3: P010 (for HDR10) + NV12 CBR/VBR fallback. */
+	/* Attempt 0: TRUE Zero-Copy GPU Surface Encoding (COLOR_FormatSurface + AMediaCodec_createInputSurface).
+	 * Always used for SDR H.264/HEVC. For HDR10 HEVC:
+	 *  - On Exynos/non-QTI encoders, prefer P010 ByteBuffer (Attempt 1) to preserve true 10-bit yuv420p10le
+	 *    since OBS's EGL context is 8-bit RGBA8888.
+	 *  - On Qualcomm (c2.qti / OMX.qcom), msm_vidc rejects COLOR_FormatYUVP010 ByteBuffer asynchronously
+	 *    (Invalid fmt set : 0), so route HDR10 through COLOR_FormatSurface + Main10 + BT.2020/PQ instead. */
+	bool try_gpu_surface = (strcmp(mime, "video/avc") == 0 || strcmp(mime, "video/hevc") == 0);
 	media_status_t st = AMEDIA_ERROR_UNKNOWN;
 	enc->codec = NULL;
 
 	if (try_gpu_surface) {
 		AMediaCodec *cand = AMediaCodec_createEncoderByType(mime);
+		if (cand) {
+			bool skip_surface_for_p010 = false;
+			if (want_hdr) {
+				char *cname = NULL;
+				if (AMediaCodec_getName(cand, &cname) == AMEDIA_OK && cname) {
+					bool is_qcom = (strstr(cname, "qti") != NULL || strstr(cname, "qcom") != NULL);
+					skip_surface_for_p010 = !is_qcom;
+					blog(LOG_INFO, "[mediacodec] HDR10 encoder '%s' -> %s path",
+					     cname, is_qcom ? "GPU-SURFACE (qcom)" : "P010-10bit");
+					AMediaCodec_releaseName(cand, cname);
+				} else {
+					skip_surface_for_p010 = true;
+				}
+			}
+			if (skip_surface_for_p010) {
+				AMediaCodec_delete(cand);
+				cand = NULL;
+			}
+		}
 		if (cand) {
 			AMediaFormat *fmt = AMediaFormat_new();
 			AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, mime);
@@ -354,8 +377,15 @@ static void *mc_create_common(obs_data_t *settings, obs_encoder_t *encoder, cons
 			AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, enc->keyint_sec);
 			AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_BITRATE_MODE, BITRATE_MODE_CBR);
 			AMediaFormat_setInt32(fmt, "color-range", voi->range == VIDEO_RANGE_FULL ? COLOR_RANGE_FULL : COLOR_RANGE_LIMITED);
-			AMediaFormat_setInt32(fmt, "color-standard", COLOR_STANDARD_BT709);
-			AMediaFormat_setInt32(fmt, "color-transfer", COLOR_TRANSFER_SDR_VIDEO);
+			if (want_hdr) {
+				AMediaFormat_setInt32(fmt, "profile", 2); /* HEVCProfileMain10 */
+				AMediaFormat_setInt32(fmt, "color-standard", COLOR_STANDARD_BT2020);
+				AMediaFormat_setInt32(fmt, "color-transfer",
+						      voi->colorspace == VIDEO_CS_2100_HLG ? COLOR_TRANSFER_HLG : COLOR_TRANSFER_ST2084);
+			} else {
+				AMediaFormat_setInt32(fmt, "color-standard", COLOR_STANDARD_BT709);
+				AMediaFormat_setInt32(fmt, "color-transfer", COLOR_TRANSFER_SDR_VIDEO);
+			}
 			st = AMediaCodec_configure(cand, fmt, NULL, NULL, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
 			AMediaFormat_delete(fmt);
 			if (st == AMEDIA_OK) {
@@ -482,10 +512,11 @@ static void mc_destroy(void *data)
 	}
 
 	if (enc->codec) {
-		if (enc->use_surface) {
-			AMediaCodec_signalEndOfInputStream(enc->codec);
+		if (!enc->codec_error) {
+			/* Stop directly without signalEndOfInputStream(): mc_destroy() does not drain EOS packets,
+			 * and calling signalEndOfInputStream() on an undrained Exynos CCodec surface can stall AMediaCodec_stop(). */
+			AMediaCodec_stop(enc->codec);
 		}
-		AMediaCodec_stop(enc->codec);
 		AMediaCodec_delete(enc->codec);
 	}
 	if (enc->input_window) {
@@ -532,6 +563,8 @@ static bool mc_encode(void *data, struct encoder_frame *frame, struct encoder_pa
 {
 	struct mc_encoder *enc = (struct mc_encoder *)data;
 	*received_packet = false;
+	if (!enc || !enc->codec || enc->codec_error)
+		return false;
 
 	/* 1. Feed NV12/P010 CPU buffer ONLY when NOT in zero-copy GPU-Surface mode */
 	if (enc->use_surface) {
@@ -539,6 +572,11 @@ static bool mc_encode(void *data, struct encoder_frame *frame, struct encoder_pa
 		os_atomic_set_long(&enc->encode_credit, 2);
 	} else {
 		ssize_t in_idx = AMediaCodec_dequeueInputBuffer(enc->codec, 10000);
+		if (in_idx < -1000) {
+			blog(LOG_ERROR, "[mediacodec] Fatal input codec error (%zd) — aborting encoder", in_idx);
+			enc->codec_error = true;
+			return false;
+		}
 		if (in_idx >= 0) {
 			size_t buf_size = 0;
 			uint8_t *buf = AMediaCodec_getInputBuffer(enc->codec, (size_t)in_idx, &buf_size);
@@ -571,6 +609,11 @@ static bool mc_encode(void *data, struct encoder_frame *frame, struct encoder_pa
 	for (int tries = 0; tries < 4; tries++) {
 		AMediaCodecBufferInfo info;
 		ssize_t out_idx = AMediaCodec_dequeueOutputBuffer(enc->codec, &info, tries == 0 ? 10000 : 0);
+		if (out_idx < -1000) {
+			blog(LOG_ERROR, "[mediacodec] Fatal output codec error (%zd) — aborting encoder", out_idx);
+			enc->codec_error = true;
+			return false;
+		}
 		if (out_idx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
 			continue;
 		} else if (out_idx < 0) {

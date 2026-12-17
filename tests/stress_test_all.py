@@ -72,8 +72,8 @@ async def ws_req(ws, rtype, rdata=None):
 
 
 async def run_stress():
-    print("=== PANGGUNG STUDIO v0.2.0 — 7-STAGE ALL-FEATURES STRESS TEST ===", flush=True)
-    adb("logcat", "-c")
+    print("=== PANGGUNG STUDIO — 7-STAGE ALL-FEATURES STRESS TEST ===", flush=True)
+    t_stress_start = adb("shell", "date", "+'%m-%d %H:%M:%S.000'").stdout.strip().strip("'")
     adb("shell", "pm", "clear", "io.panggung.obs")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.CAMERA")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.RECORD_AUDIO")
@@ -113,9 +113,9 @@ async def run_stress():
     for i in range(6):
         want_front = (i % 2 == 1)
         btn = "+ Cam Front" if want_front else "+ Cam Back"
-        adb("logcat", "-c")
+        t_cam = adb("shell", "date", "+'%m-%d %H:%M:%S.000'").stdout.strip().strip("'")
         tapped = tap_text(text=btn, wait=1.8)
-        lc = adb("logcat", "-d").stdout
+        lc = adb("logcat", "-d", "-T", t_cam).stdout
         expected = f"front={'true' if want_front else 'false'}"
         if not (tapped and "Streaming camId=" in lc and expected in lc):
             cam_ok = False
@@ -290,7 +290,7 @@ async def run_stress():
         adb("shell", "settings", "put", "system", "user_rotation", str(rot))
         await asyncio.sleep(1.2)
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "1")
-    lc_final = adb("logcat", "-d").stdout
+    lc_final = adb("logcat", "-d", "-T", t_stress_start).stdout
     has_fatal = any(k in lc_final for k in ["FATAL EXCEPTION", "Fatal signal 11", "Fatal signal 6", "ANR in io.panggung.obs"])
     record("Stage 7: Orientation Torture (Portrait<->Landscape) + Zero Crash/ANR", not has_fatal)
 

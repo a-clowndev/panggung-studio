@@ -13,8 +13,12 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <android/log.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <unistd.h>
+#include <android/log.h>
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/opt.h>
@@ -978,6 +982,18 @@ static void *srt_io_worker(void *arg) {
 
     blog(LOG_INFO, "[panggung-srt] Connecting in-process MPEG-TS (%s + aac) -> %s",
          v_codec_id == AV_CODEC_ID_HEVC ? "hevc" : "h264", safe_url);
+    /* Bound SRT connect/listen/rw timeouts cleanly so srt_out_stop() never stalls */
+    bool is_listener = (strstr(clean_url, "mode=listener") != NULL);
+    if (is_listener) {
+        if (!strstr(clean_url, "listen_timeout=")) {
+            av_dict_set(&io_opts, "listen_timeout", "5000000", 0);
+        }
+    } else {
+        if (!strstr(clean_url, "timeout=")) {
+            av_dict_set(&io_opts, "timeout", "3000000", 0);
+        }
+    }
+    av_dict_set(&io_opts, "rw_timeout", "2000000", 0);
     int ret = avio_open2(&fmt->pb, clean_url, AVIO_FLAG_WRITE, &fmt->interrupt_callback, &io_opts);
     av_dict_free(&io_opts);
     if (ret < 0 || atomic_load(&c->stopping)) {
@@ -1257,7 +1273,34 @@ static struct obs_output_info panggung_srt_output_info = {
     .get_congestion = srt_out_congestion,
 };
 
+static log_handler_t g_prev_log_handler = NULL;
+static void *g_prev_log_param = NULL;
+
+static void panggung_scrubbing_log_handler(int level, const char *format, va_list args, void *param) {
+    UNUSED_PARAMETER(param);
+    char buf[4096];
+    vsnprintf(buf, sizeof(buf), format, args);
+    /* Scrub sensitive query parameters (e.g. passphrase=... from upstream ffmpeg_source SRT URLs) */
+    char *p = buf;
+    while ((p = strstr(p, "passphrase=")) != NULL) {
+        p += 11;
+        while (*p && *p != '&' && *p != '\'' && *p != '"' && *p != ' ' && *p != '\n' && *p != '\r') {
+            *p++ = '*';
+        }
+    }
+    if (g_prev_log_handler) {
+        /* Forward formatted, scrubbed line via a tiny varargs shim */
+        int prio = ANDROID_LOG_INFO;
+        if (level <= LOG_ERROR) prio = ANDROID_LOG_ERROR;
+        else if (level <= LOG_WARNING) prio = ANDROID_LOG_WARN;
+        else if (level >= LOG_DEBUG) prio = ANDROID_LOG_DEBUG;
+        __android_log_print(prio, "libobs", "%s", buf);
+    }
+}
+
 bool obs_module_load(void) {
+    base_get_log_handler(&g_prev_log_handler, &g_prev_log_param);
+    base_set_log_handler(panggung_scrubbing_log_handler, NULL);
     obs_register_source(&blur_info);
     obs_register_source(&retro_info);
     obs_register_source(&glow_info);

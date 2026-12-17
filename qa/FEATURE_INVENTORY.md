@@ -1,6 +1,6 @@
 # Feature Inventory — Panggung Studio (`v0.3.0-alpha.1`)
 
-Total top-level features mapped: **36** (covering 82 JNI externals, 63 WS handlers, 16 C plugin registrations, 12 permissions, 2 services).
+Total top-level features mapped: **37** (covering 82 JNI externals, 63 WS handlers, 16 C plugin registrations, 12 permissions, 2 services).
 
 | Feature ID | Domain | Capability | Source Reference | Entry Point | Support |
 | --- | --- | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ Total top-level features mapped: **36** (covering 82 JNI externals, 63 WS handle
 | `FEAT-024` | Broadcast | RTMP & RTMPS Streaming (Android 14-17 Conscrypt/System Root CA) | `native/obs-android-patches/obs-33.0.3-android.patch` | Output/WS | Android 10–17 |
 | `FEAT-025` | Broadcast | First-Class Hardware SRT & UDP MPEG-TS (panggung_srt_output, AES, GOP-drop, Codec Gate) | `native/android-plugins/panggung-3p-pack.c:950` | Output/WS | Android 10+ |
 | `FEAT-026` | Broadcast | Multistream RTMP & Custom Outputs (with Path Gate) | `crates/panggung-core/src/ws_server.rs:479` | WS/Output | Android 10+ |
-| `FEAT-027` | Broadcast | Hybrid MP4 Local Recording, Pause/Resume, Remux & Replay Buffer | `crates/panggung-core/src/lib.rs:1284, 1360` | UI + WS | Android 10+ |
+| `FEAT-027` | Broadcast | Hybrid MP4 Local Recording, Pause/Resume, Remux, Replay Buffer & Gallery MediaStore Auto-Save (`Movies/PanggungStudio`) | `crates/panggung-core/src/lib.rs:1284, 1360`, `AppSettingsStore.kt:85` | UI + WS | Android 10+ |
 | `FEAT-028` | Broadcast | Concurrent Streaming + Local Recording (Independent Encoders & Separated ABR) | `crates/panggung-core/src/lib.rs:2121, ThermalGovernor.kt:85` | UI + Service | Android 10+ |
 | `FEAT-029` | Resilience | Auto-Reconnect + Wi-Fi<->5G Network Handoff + Broadcast Wake Lock | `app/src/main/java/io/panggung/obs/service/PanggungService.kt:1` | Service | Android 10+ |
 | `FEAT-030` | Resilience | Thermal Governor (5s headroom) + Storage-Full Guard (<200MB block / <100MB stop) | `app/src/main/java/io/panggung/obs/androidplus/ThermalGovernor.kt:1, MainActivity.kt:340` | Background | Android 11+ |
@@ -40,3 +40,4 @@ Total top-level features mapped: **36** (covering 82 JNI externals, 63 WS handle
 | `FEAT-034` | Remote | obs-websocket v5 API (63 Request Handlers) | `crates/panggung-core/src/ws_server.rs:276` | WS/WSS :4455 | Android 10+ |
 | `FEAT-035` | Filters | Native 3P GPU/DSP Filter Pack (Blur, CRT, Glow, 3D, LumaKey, PTZ, Freeze, Delay, DSP) | `native/android-plugins/panggung-3p-pack.c:1` | Flt UI + WS | Android 10+ |
 | `FEAT-036` | Platform | 16 KB ELF Page Alignment (22/22 arm64-v8a .so) & Clean Native Teardown | `tools/build-libobs.sh:96, crates/panggung-core/src/lib.rs:380` | APK + Back Exit | Android 15–17 |
+| `FEAT-037` | Settings | Persistent General App Settings (`SharedPreferences`) & Runtime Hooks (`locale`, `confirm_stop`, `snapping`, `high_contrast`, `keep_screen_on`, `adaptive_bitrate`, `auto_reconnect`, `saveToGallery`, `recordPrefix`) | `app/src/main/java/io/panggung/obs/AppSettingsStore.kt:1`, `ObsSettingsFull.kt:21` | Full Settings UI | Android 10+ |

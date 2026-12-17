@@ -27,8 +27,25 @@ object ShizukuHelper {
 
     @Volatile
     private var service: IPanggungShizukuService? = null
+    @Volatile
+    private var pendingCtx: Context? = null
+    @Volatile
+    private var pendingOnReady: ((String) -> Unit)? = null
+    private val listenerRegistered = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private var captureThread: Thread? = null
+
+    private val permListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == REQ_CODE) {
+            val cb = pendingOnReady
+            val ctx = pendingCtx
+            if (grantResult == PackageManager.PERMISSION_GRANTED && ctx != null && cb != null) {
+                bindUserServiceInternal(ctx, cb)
+            } else {
+                cb?.invoke("Shizuku permission denied")
+            }
+        }
+    }
 
     fun isShizukuInstalled(ctx: Context): Boolean {
         return try {
@@ -56,11 +73,20 @@ object ShizukuHelper {
     }
 
     fun bindUserService(ctx: Context, onReady: (String) -> Unit) {
+        if (listenerRegistered.compareAndSet(false, true)) {
+            try { Shizuku.addRequestPermissionResultListener(permListener) } catch (_: Throwable) {}
+        }
+        pendingCtx = ctx.applicationContext
+        pendingOnReady = onReady
         if (!hasPermission()) {
             requestPermission()
             onReady("Requesting Shizuku permission...")
             return
         }
+        bindUserServiceInternal(ctx.applicationContext, onReady)
+    }
+
+    private fun bindUserServiceInternal(ctx: Context, onReady: (String) -> Unit) {
         val args = Shizuku.UserServiceArgs(ComponentName(ctx.packageName, PanggungShizukuUserService::class.java.name))
             .daemon(false)
             .processNameSuffix("shizuku")
@@ -109,7 +135,8 @@ object ShizukuHelper {
                             bmp.recycle()
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    Log.w("ShizukuHelper", "captureScreenRaw error: ${e.javaClass.simpleName}: ${e.message}")
                     Thread.sleep(250)
                 }
             }

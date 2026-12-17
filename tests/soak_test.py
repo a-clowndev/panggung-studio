@@ -42,7 +42,7 @@ async def soak(duration_sec: int, token: str, min_fps_threshold: float, max_pss_
     if not token:
         raise RuntimeError("Pass --token or set PANGGUNG_TOKEN=<16-char session token>")
     subprocess.run(["adb", "forward", "tcp:4455", "tcp:4455"], check=True)
-    subprocess.run(["adb", "logcat", "-c"], check=True)
+    t_soak_start = subprocess.check_output(["adb", "shell", "date", "+'%m-%d %H:%M:%S.000'"], text=True).strip().strip("'")
     pss_start = get_pss_mb()
 
     async with websockets.connect("ws://127.0.0.1:4455", open_timeout=10) as ws:
@@ -77,7 +77,7 @@ async def soak(duration_sec: int, token: str, min_fps_threshold: float, max_pss_
     pss_end = get_pss_mb()
     pss_growth = pss_end - pss_start
     peak_growth = max_pss - pss_start
-    logs = subprocess.check_output(["adb", "logcat", "-d"], text=True, errors="replace")
+    logs = subprocess.check_output(["adb", "logcat", "-d", "-T", t_soak_start], text=True, errors="replace")
     crashes = [l for l in logs.splitlines() if any(k in l for k in ["FATAL EXCEPTION", "SIGSEGV", "SIGABRT", "ANR in io.panggung.obs"])]
 
     print(

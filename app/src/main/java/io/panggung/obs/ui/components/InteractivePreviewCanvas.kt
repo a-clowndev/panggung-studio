@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.panggung.obs.AppSettingsStore
 import io.panggung.obs.NativeBridge
 import io.panggung.obs.ui.theme.PanggungColors
 import io.panggung.obs.ui.theme.PanggungRadius
@@ -252,7 +253,7 @@ fun InteractivePreviewCanvas(
                                         rawRot = ((rawRot + rotation) % 360f + 360f) % 360f
                                         val nearest90 = ((rawRot + 45f).toInt() / 90 * 90) % 360
                                         val diff90 = abs(rawRot - nearest90).let { if (it > 180f) 360f - it else it }
-                                        if (diff90 <= 4.5f) {
+                                        if (AppSettingsStore.snappingEnabled && diff90 <= 4.5f) {
                                             rot = nearest90.toFloat()
                                             rotSnappedStraight = true
                                         } else {
@@ -306,7 +307,7 @@ fun InteractivePreviewCanvas(
                                                 rawTy = (rawTy + pan.y * scaleToCanvasY).coerceIn(-baseHeight * 0.5f, baseHeight * 1.5f)
                                                 val halfW = (baseWidth * sx.coerceIn(0.15f, 3.0f)) * 0.5f
                                                 val halfH = (baseHeight * sy.coerceIn(0.15f, 3.0f)) * 0.5f
-                                                val snapThresh = 18f
+                                                val snapThresh = if (AppSettingsStore.snappingEnabled) 18f else -1f
 
                                                 val xTargets = buildList {
                                                     add(baseWidth * 0.5f to 0.5f) // Center
@@ -391,9 +392,11 @@ fun InteractivePreviewCanvas(
                     }
 
                     if (!selectedSource.isNullOrEmpty()) {
+                        val hc = AppSettingsStore.highContrastEnabled
                         val boxColor = when {
                             selectedLocked || previewLocked -> PanggungColors.TextMuted
                             cropMode -> Color(0xFF22C55E)
+                            hc -> Color(0xFFFFEA00)
                             rotSnappedStraight && rot != 0f -> PanggungColors.TealActive
                             else -> PanggungColors.RecBright
                         }
@@ -409,12 +412,12 @@ fun InteractivePreviewCanvas(
                                 topLeft = Offset(left, top),
                                 size = Size(bw, bh),
                                 style = Stroke(
-                                    width = if (cropMode) 2.dp.toPx() else 1.5.dp.toPx(),
+                                    width = if (hc) 3.dp.toPx() else if (cropMode) 2.dp.toPx() else 1.5.dp.toPx(),
                                     pathEffect = if (cropMode) PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f) else null,
                                 ),
                             )
                             // 4 Corner resize handles
-                            val hs = 8.dp.toPx()
+                            val hs = if (hc) 11.dp.toPx() else 8.dp.toPx()
                             listOf(
                                 Offset(left, top) to DragHandle.CORNER_TL,
                                 Offset(left + bw, top) to DragHandle.CORNER_TR,

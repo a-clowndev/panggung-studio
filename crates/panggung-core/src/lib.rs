@@ -2262,16 +2262,18 @@ pub(crate) fn ws_start_stream() -> bool {
 }
 
 fn stop_streaming_internal(clear_intent: bool) -> bool {
-    // Acquire STATE mutex FIRST so WANT_STREAMING transitions are strictly serialized against start_streaming_internal()
-    let mut guard = STATE.lock().unwrap();
-    if clear_intent {
-        WANT_STREAMING.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-    if let Some(state) = guard.as_mut() {
-        if let Some(st) = state.streaming.take() {
-            unsafe { st.stop_and_release(); }
-            return true;
+    // Acquire STATE mutex FIRST so WANT_STREAMING transitions are strictly serialized against start_streaming_internal(),
+    // then release STATE before blocking on obs_output_stop() / pthread_join() to prevent lock contention/deadlock.
+    let taken = {
+        let mut guard = STATE.lock().unwrap();
+        if clear_intent {
+            WANT_STREAMING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
+        guard.as_mut().and_then(|state| state.streaming.take())
+    };
+    if let Some(st) = taken {
+        unsafe { st.stop_and_release(); }
+        return true;
     }
     false
 }
@@ -2446,6 +2448,8 @@ pub extern "system" fn Java_io_panggung_obs_NativeBridge_nativeGetLoadedInputsJs
     env.new_string(json).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
 }
 
+static ACTIVE_WEB_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(8080);
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_panggung_obs_NativeBridge_nativeSetRemoteControl(
     mut env: JNIEnv,
@@ -2464,11 +2468,19 @@ pub extern "system" fn Java_io_panggung_obs_NativeBridge_nativeSetRemoteControl(
     };
     let lan = lan_access != JNI_FALSE;
     let ok_ws = ws_server::start_obs_websocket_server(4455, lan, &token);
-    let ok_web = web_remote::start_web_remote_server(8080, lan, &token);
-    if ok_ws && ok_web {
+    let mut bound_web_port: u16 = 0;
+    for port in [8080u16, 8081, 8082, 8083, 8084, 8085] {
+        if web_remote::start_web_remote_server(port, lan, &token) {
+            bound_web_port = port;
+            break;
+        }
+    }
+    if bound_web_port != 0 {
+        ACTIVE_WEB_PORT.store(bound_web_port, std::sync::atomic::Ordering::SeqCst);
+    }
+    if ok_ws {
         JNI_TRUE
     } else {
-        ws_server::stop_obs_websocket_server();
         web_remote::stop_web_remote_server();
         JNI_FALSE
     }
@@ -2486,7 +2498,7 @@ pub extern "system" fn Java_io_panggung_obs_NativeBridge_nativeGetRemoteStatusJs
         "tlsFingerprint": tls_config::current_fingerprint(),
         "token": ws_server::current_auth_token(),
         "wsPort": 4455,
-        "webPort": 8080,
+        "webPort": ACTIVE_WEB_PORT.load(std::sync::atomic::Ordering::SeqCst),
     })
     .to_string();
     env.new_string(json).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())

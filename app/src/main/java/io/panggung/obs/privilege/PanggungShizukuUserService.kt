@@ -1,5 +1,7 @@
 package io.panggung.obs.privilege
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Process
 import java.io.ByteArrayOutputStream
 import kotlin.system.exitProcess
@@ -15,14 +17,24 @@ class PanggungShizukuUserService : IPanggungShizukuService.Stub() {
 
     override fun getUid(): Int = Process.myUid()
 
-    /** PRV-02: Dialog-less screen capture without MediaProjection confirmation dialog. */
+    /** PRV-02: Dialog-less screen capture without MediaProjection confirmation dialog.
+     *  Downscales & JPEG-compresses inside the privileged process (~60-120 KB) so Binder IPC
+     *  never hits Android's 1 MB TransactionTooLargeException limit on high-DPI displays. */
     override fun captureScreenRaw(): ByteArray? {
         return try {
             val p = Runtime.getRuntime().exec(arrayOf("screencap", "-p"))
             val out = ByteArrayOutputStream()
             p.inputStream.copyTo(out)
             p.waitFor()
-            val bytes = out.toByteArray()
+            val rawPng = out.toByteArray()
+            if (rawPng.size <= 100) return null
+            val rawBmp = BitmapFactory.decodeByteArray(rawPng, 0, rawPng.size) ?: return null
+            val scaled = Bitmap.createScaledBitmap(rawBmp, 1280, 720, true)
+            if (scaled !== rawBmp) rawBmp.recycle()
+            val jpg = ByteArrayOutputStream(131072)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, jpg)
+            scaled.recycle()
+            val bytes = jpg.toByteArray()
             if (bytes.size > 100) bytes else null
         } catch (_: Exception) {
             null

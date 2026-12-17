@@ -1,0 +1,108 @@
+{
+  "serial": "192.168.11.153:38089",
+  "soc": "Qualcomm Snapdragon 865 (kona/Adreno 650)",
+  "root": true,
+  "office_mode_silent": true,
+  "results": [
+    {
+      "id": "S01",
+      "name": "Install & Launch on Snapdragon 865 (Adreno 650)",
+      "status": "PASS",
+      "detail": "ip=192.168.11.153"
+    },
+    {
+      "id": "S02",
+      "name": "Adreno 650 Camera2 AHardwareBuffer Zero-Copy (EGLSync)",
+      "status": "PASS",
+      "detail": "eglsync=True"
+    },
+    {
+      "id": "S03",
+      "name": "Snapdragon 865 Strict Concurrent Dual-Cam HAL Check",
+      "status": "PASS",
+      "detail": "dual_active=False graceful_decline=True"
+    },
+    {
+      "id": "S04",
+      "name": "Qualcomm c2.qti GPU-Surface Encoding (H.264 & HEVC + Decode)",
+      "status": "PASS",
+      "detail": "gpu_surface=True | android_mediacodec_h264:h264 1280x720 dur=4.61s drift=8.0ms YAVG=72.7; android_mediacodec_hevc:hevc 1280x720 dur=4.57s drift=1.7ms YAVG=72.7"
+    },
+    {
+      "id": "S05",
+      "name": "[ROOT] Scene Collection Corruption -> .corrupt Quarantine -> .bak Recovery",
+      "status": "PASS",
+      "detail": "recovered=True quarantine=True scenes=['Main Scene', 'Root Survivor Scene']"
+    },
+    {
+      "id": "S06",
+      "name": "[ROOT] Real In-Sandbox Symlink Escape Blocked",
+      "status": "PASS",
+      "detail": "co=False rm=False"
+    },
+    {
+      "id": "S07",
+      "name": "[ROOT] Kernel iptables 2.5s UDP Blackhole Mid-SRT + Recovery + Decode",
+      "status": "PASS",
+      "detail": "alive=True h264 1280x720 dur=7.12s drift=81.3ms YAVG=30.0"
+    },
+    {
+      "id": "S08",
+      "name": "Snapdragon 865 Zero-Readback Perf Benchmarks (4 profiles)",
+      "status": "PASS",
+      "detail": "720p30/1080p30/1080p60/9:16 measured"
+    },
+    {
+      "id": "S09",
+      "name": "Unbroken Logcat Zero Crash/Leak + Office Mode Volume=0",
+      "status": "PASS",
+      "detail": "crashes=[] leaked=False vol=0/15"
+    }
+  ],
+  "perf": [
+    {
+      "profile": "s20fe_720p30_16x9",
+      "target_fps": 30,
+      "avg_fps": 30.0,
+      "min_fps": 30.0,
+      "ft_p50_ms": 2.27,
+      "ft_p95_ms": 2.57,
+      "pss_start_mb": 0.0,
+      "pss_peak_mb": 0.0,
+      "batt_temp_c": 32.7
+    },
+    {
+      "profile": "s20fe_1080p30_16x9",
+      "target_fps": 30,
+      "avg_fps": 30.0,
+      "min_fps": 30.0,
+      "ft_p50_ms": 2.25,
+      "ft_p95_ms": 2.85,
+      "pss_start_mb": 0.0,
+      "pss_peak_mb": 0.0,
+      "batt_temp_c": 32.7
+    },
+    {
+      "profile": "s20fe_1080p60_16x9",
+      "target_fps": 60,
+      "avg_fps": 60.0,
+      "min_fps": 60.0,
+      "ft_p50_ms": 1.83,
+      "ft_p95_ms": 2.12,
+      "pss_start_mb": 0.0,
+      "pss_peak_mb": 0.0,
+      "batt_temp_c": 33.0
+    },
+    {
+      "profile": "s20fe_720p30_9x16",
+      "target_fps": 30,
+      "avg_fps": 30.0,
+      "min_fps": 30.0,
+      "ft_p50_ms": 2.19,
+      "ft_p95_ms": 2.61,
+      "pss_start_mb": 0.0,
+      "pss_peak_mb": 0.0,
+      "batt_temp_c": 33.4
+    }
+  ]
+}

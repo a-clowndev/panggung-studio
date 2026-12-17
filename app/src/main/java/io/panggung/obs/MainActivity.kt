@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
     private var obsVersion by mutableStateOf("...")
     private var snapshot by mutableStateOf(SnapshotUi())
     private var lastRecordPath by mutableStateOf("")
+    private var appSettings by mutableStateOf(GeneralAppSettings())
     private var statusBanner by mutableStateOf("Ready (Remote OFF)")
     private var floatingHubEnabled by mutableStateOf(true)
     private var wantStreaming by mutableStateOf(false)
@@ -209,9 +210,11 @@ class MainActivity : ComponentActivity() {
         extractAssetsIfNeeded(this, "obs", dataDir)
 
         val saved = SettingsPersistence.load(this)
+        appSettings = AppSettingsStore.load(this)
+        applyKeepScreenOn(appSettings.keepScreenOn)
         applyOrientationLock(saved.orientationLock)
         val ok = NativeBridge.nativeInit(
-            locale = saved.locale,
+            locale = appSettings.locale,
             dataDir = dataDir.absolutePath,
             moduleDir = applicationInfo.nativeLibraryDir,
             configDir = configDir.absolutePath,
@@ -222,7 +225,7 @@ class MainActivity : ComponentActivity() {
         obsVersion = NativeBridge.nativeGetVersion()
         obsReady = ok
         if (ok) {
-            ThermalGovernor.setKeepScreenOn(this, true)
+            ThermalGovernor.setKeepScreenOn(this, appSettings.keepScreenOn)
             NativeBridge.nativeSetVideoEncoder(saved.videoEncoderId)
             NativeBridge.nativeSetTransition(saved.transitionId, saved.transitionMs)
             // Use clean darkroom #0D1117 background instead of bright blue letterbox bars
@@ -283,7 +286,7 @@ class MainActivity : ComponentActivity() {
                 thermalState = ThermalGovernor.sampleAndApply(
                     context = this@MainActivity,
                     baseBitrateKbps = bitrateKbps.toInt(),
-                    outputActive = snapshot.recording || snapshot.streaming,
+                    outputActive = (snapshot.recording || snapshot.streaming) && appSettings.adaptiveBitrate,
                     congestion = snapshot.congestion,
                     droppedFrames = snapshot.droppedFrames,
                 )
@@ -305,14 +308,14 @@ class MainActivity : ComponentActivity() {
         }
 
         // IRL Auto-Reconnect & Wi-Fi <-> 5G Handoff Recovery Loop (v0.2.0)
-        LaunchedEffect(obsReady, wantStreaming, rtmpUrl, streamKey, bitrateKbps) {
+        LaunchedEffect(obsReady, wantStreaming, appSettings.autoReconnect, rtmpUrl, streamKey, bitrateKbps) {
             var retryAttempt = 0
             // Grace period for initial RTMP/RTMPS/SRT handshake and FGS network callback registration
             if (wantStreaming) {
                 delay(2500L)
                 lastNetGen = PanggungService.networkGeneration.get()
             }
-            while (obsReady && wantStreaming) {
+            while (obsReady && wantStreaming && appSettings.autoReconnect) {
                 val curNetGen = PanggungService.networkGeneration.get()
                 val netChanged = curNetGen != lastNetGen
                 if (netChanged) lastNetGen = curNetGen
@@ -359,14 +362,27 @@ class MainActivity : ComponentActivity() {
 
         val toggleLiveAction = {
             if (snapshot.streaming || wantStreaming) {
-                showConfirmStop = true
+                if (appSettings.confirmStop) {
+                    showConfirmStop = true
+                } else {
+                    wantStreaming = false
+                    NativeBridge.nativeStopStreaming()
+                    PanggungService.setBroadcastWakeLock(false)
+                    statusBanner = "Stream stopped"
+                    refreshSnapshot()
+                }
             } else {
                 startLiveWithGuard()
             }
         }
         val toggleRecAction = {
             if (snapshot.recording) {
-                showConfirmStop = true
+                if (appSettings.confirmStop) {
+                    showConfirmStop = true
+                } else {
+                    toggleRecording(bitrateKbps.toInt())
+                    recPaused = false
+                }
             } else {
                 toggleRecording(bitrateKbps.toInt())
                 recPaused = false
@@ -761,7 +777,10 @@ class MainActivity : ComponentActivity() {
                         val wasStreaming = snapshot.streaming || wantStreaming
                         wantStreaming = false
                         if (wasStreaming) NativeBridge.nativeStopStreaming()
-                        if (snapshot.recording) NativeBridge.nativeStopRecording()
+                        if (snapshot.recording) {
+                            NativeBridge.nativeStopRecording()
+                            exportLastRecordingIfEnabled(lastRecordPath)
+                        }
                         PanggungService.setBroadcastWakeLock(false)
                         recPaused = false
                         statusBanner = "Broadcast stopped cleanly"
@@ -832,6 +851,11 @@ class MainActivity : ComponentActivity() {
                 FullObsSettingsDialog(
                     currentWidth = snapshot.baseWidth,
                     currentHeight = snapshot.baseHeight,
+                    initialSettings = appSettings,
+                    onSettingsChanged = { updated ->
+                        appSettings = AppSettingsStore.save(this@MainActivity, updated)
+                        applyKeepScreenOn(appSettings.keepScreenOn)
+                    },
                     onApplyVideoEx = { w, h, fps, fmt, sp, rng, sc ->
                         val ok = NativeBridge.nativeResetVideoEx(w, h, fps, fmt, sp, rng, sc)
                         statusBanner = if (ok) "Video pipeline updated (${w}x${h}@$fps)" else "Stop outputs first"
@@ -1659,10 +1683,44 @@ class MainActivity : ComponentActivity() {
         screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        ThermalGovernor.setKeepScreenOn(this, enabled)
+        if (enabled) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun exportLastRecordingIfEnabled(path: String) {
+        if (!appSettings.saveToGallery || path.isBlank()) return
+        val src = File(path)
+        Thread {
+            try {
+                var prevLen = -1L
+                for (attempt in 0 until 12) {
+                    Thread.sleep(200)
+                    if (src.exists()) {
+                        val curLen = src.length()
+                        if (curLen > 1024L && curLen == prevLen) {
+                            break
+                        }
+                        prevLen = curLen
+                    }
+                }
+                val galleryPath = AppSettingsStore.exportRecordingToGallery(applicationContext, src)
+                if (galleryPath != null) {
+                    runOnUiThread { statusBanner = "Saved to Gallery: $galleryPath" }
+                }
+            } catch (_: Throwable) {}
+        }.apply { name = "GalleryExport"; start() }
+    }
+
     private fun toggleRecording(bitrateKbps: Int) {
         if (snapshot.recording) {
             NativeBridge.nativeStopRecording()
-            statusBanner = "Recording saved!"
+            statusBanner = if (appSettings.saveToGallery) "Recording stopped — saving to Gallery..." else "Recording saved!"
+            exportLastRecordingIfEnabled(lastRecordPath)
         } else {
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
             dir.mkdirs()
@@ -1673,7 +1731,8 @@ class MainActivity : ComponentActivity() {
                 return
             }
             val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val outFile = File(dir, "panggung_$ts.mp4").absolutePath
+            val prefix = AppSettingsStore.sanitizePrefix(appSettings.recordPrefix)
+            val outFile = File(dir, "${prefix}_$ts.mp4").absolutePath
             lastRecordPath = outFile
             val ok = NativeBridge.nativeStartRecording(outFile, bitrateKbps)
             statusBanner = if (ok) "Recording MP4 (${snapshot.videoEncoderId})" else "Failed to start recording"

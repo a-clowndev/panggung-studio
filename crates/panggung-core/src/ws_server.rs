@@ -544,6 +544,38 @@ fn dispatch_request(req_type: &str, data: &Value) -> (bool, Value) {
             } else { false };
             (ok, json!({}))
         }
+        "RemoveInput" => {
+            let name = data.get("inputName").or_else(|| data.get("sourceName")).and_then(|x| x.as_str()).unwrap_or("");
+            let ok = if let Ok(c_name) = std::ffi::CString::new(name) {
+                let mut guard = crate::STATE.lock().unwrap();
+                if let Some(state) = guard.as_mut() {
+                    let mut removed = false;
+                    for sc in &mut state.scenes {
+                        unsafe {
+                            let item = crate::sys::obs_scene_find_source(sc.scene, c_name.as_ptr());
+                            if !item.is_null() {
+                                crate::sys::obs_sceneitem_remove(item);
+                                removed = true;
+                            }
+                        }
+                        sc.sources.retain(|s| s != name);
+                    }
+                    unsafe {
+                        let src = crate::sys::obs_get_source_by_name(c_name.as_ptr());
+                        if !src.is_null() {
+                            crate::sys::obs_source_remove(src);
+                            crate::sys::obs_source_release(src);
+                            removed = true;
+                        }
+                    }
+                    if removed {
+                        crate::auto_save_scene_collection_locked(state);
+                    }
+                    removed
+                } else { false }
+            } else { false };
+            (ok, json!({}))
+        }
         "Undo" => (crate::obs_parity::perform_undo(), json!({})),
         "Redo" => (crate::obs_parity::perform_redo(), json!({})),
         "RecordUndoMute" => {

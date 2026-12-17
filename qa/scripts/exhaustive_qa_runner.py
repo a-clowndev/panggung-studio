@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 import websockets
 
-ROOT = "/home/wigatha/labs/obs-mobile"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 QA_DIR = os.path.join(ROOT, "qa")
 EV_DIR = os.path.join(QA_DIR, "evidence")
 os.makedirs(os.path.join(EV_DIR, "logcat"), exist_ok=True)

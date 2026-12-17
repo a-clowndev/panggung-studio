@@ -52,17 +52,30 @@ def bounds_center(node):
     x1, y1, x2, y2 = map(int, m.groups())
     return ((x1 + x2) // 2, (y1 + y2) // 2)
 
-def tap_text(text=None, contains=None, wait=0.8):
-    root = dump_ui()
-    node = find_node(root, text=text, contains=contains)
-    if node is None:
-        return False
-    pt = bounds_center(node)
-    if pt is None:
-        return False
-    adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
-    time.sleep(wait)
-    return True
+def get_device_ts():
+    return adb("shell", "date", "+'%m-%d %H:%M:%S.000'").stdout.strip().strip("'")
+
+def tap_text(text=None, contains=None, wait=0.8, retries=4):
+    for attempt in range(retries):
+        root = dump_ui()
+        node = find_node(root, text=text, contains=contains)
+        if node is not None:
+            pt = bounds_center(node)
+            if pt is not None:
+                adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
+                time.sleep(wait)
+                return True
+        if attempt + 1 < retries:
+            time.sleep(0.35)
+    return False
+
+def scroll_and_tap(text, max_swipes=5, wait=0.8):
+    for _ in range(max_swipes):
+        if tap_text(text=text, wait=wait, retries=2):
+            return True
+        adb("shell", "input", "swipe", "540", "1950", "540", "900", "250")
+        time.sleep(0.45)
+    return tap_text(text=text, wait=wait, retries=2)
 
 def screencap(path):
     r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True)
@@ -92,8 +105,8 @@ def check_no_neon_green_line(png_path):
         return True, f"skip PIL: {e}"
 
 def main():
-    print("=== PANGGUNG STUDIO v0.2.0 REAL-DEVICE FULL UI TAP E2E ===", flush=True)
-    adb("logcat", "-c")
+    print("=== PANGGUNG STUDIO REAL-DEVICE FULL UI TAP E2E ===", flush=True)
+    t_run_start = get_device_ts()
     adb("shell", "pm", "clear", "io.panggung.obs")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.CAMERA")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.RECORD_AUDIO")
@@ -109,25 +122,25 @@ def main():
     record("Startup Branding (PANGGUNG + STUDIO v0.x, zero OBS)", has_panggung and has_studio_ver and not has_obs)
 
     # 2. Camera Back -> Front (1-tap!) -> Back (1-tap!) + Green Line Pixel Audit
-    adb("logcat", "-c")
+    t_cb1 = get_device_ts()
     ok_cb1 = tap_text(text="+ Cam Back", wait=2.5)
-    lc1 = adb("logcat", "-d").stdout
+    lc1 = adb("logcat", "-d", "-T", t_cb1).stdout
     back_streamed = "Streaming camId=" in lc1 and "front=false" in lc1
     screencap("/tmp/ui_01_cam_back.png")
     no_green_back, g_det1 = check_no_neon_green_line("/tmp/ui_01_cam_back.png")
     record("Camera Back 1-Tap Open + Streaming + Zero Green Line", ok_cb1 and back_streamed and no_green_back, g_det1)
 
-    adb("logcat", "-c")
+    t_cf1 = get_device_ts()
     ok_cf1 = tap_text(text="+ Cam Front", wait=2.5)
-    lc2 = adb("logcat", "-d").stdout
+    lc2 = adb("logcat", "-d", "-T", t_cf1).stdout
     front_streamed = "Streaming camId=" in lc2 and "front=true" in lc2
     screencap("/tmp/ui_02_cam_front.png")
     no_green_front, g_det2 = check_no_neon_green_line("/tmp/ui_02_cam_front.png")
     record("Camera Front 1-Tap Switch (Zero Race!) + Zero Green Line", ok_cf1 and front_streamed and no_green_front, g_det2)
 
-    adb("logcat", "-c")
+    t_cb2 = get_device_ts()
     ok_cb2 = tap_text(text="+ Cam Back", wait=2.5)
-    lc3 = adb("logcat", "-d").stdout
+    lc3 = adb("logcat", "-d", "-T", t_cb2).stdout
     back2_streamed = "Streaming camId=" in lc3 and "front=false" in lc3
     record("Camera Back 1-Tap Switch-Back (Zero Race!)", ok_cb2 and back2_streamed)
 
@@ -192,20 +205,17 @@ def main():
     record("Output Tab (Encoders + Start/Pause/Resume/Stop Recording)", ok_out and ok_hevc and ok_h264 and ok_rec_st and ok_pause and ok_resume and ok_rec_sp)
 
     # 9. Settings Tab: Scroll down & test All Settings (13 Pages), Multiview
-    ok_set = tap_text(text="Settings", wait=0.8)
+    ok_set = tap_text(text="Settings", wait=1.0)
     screencap("/tmp/ui_06_settings.png")
-    for _ in range(3):
-        adb("shell", "input", "swipe", "540", "1950", "540", "700", "250")
-        time.sleep(0.4)
-    ok_all = tap_text(text="All Settings (13 Pages)", wait=0.8)
+    ok_all = scroll_and_tap("All Settings (13 Pages)", max_swipes=5, wait=0.8)
     ok_all_vid = tap_text(text="Stream", wait=0.5)
     ok_all_done = tap_text(text="Done", wait=0.5) or tap_text(text="Close", wait=0.5)
-    ok_mv = tap_text(text="Multiview", wait=0.8)
+    ok_mv = scroll_and_tap("Multiview", max_swipes=4, wait=0.8)
     ok_mv_close = tap_text(text="Close", wait=0.5) or tap_text(text="Done", wait=0.5)
     record("Settings Tab (13-Page Studio Settings + Multiview)", ok_set and ok_all and ok_all_vid and ok_all_done and ok_mv and ok_mv_close)
 
-    # 10. Crash / ANR check in logcat
-    crash_log = adb("logcat", "-d").stdout
+    # 10. Crash / ANR check in unbroken logcat since run start
+    crash_log = adb("logcat", "-d", "-T", t_run_start).stdout
     has_fatal = any(k in crash_log for k in ["FATAL EXCEPTION", "Fatal signal 11", "Fatal signal 6", "ANR in io.panggung.obs"])
     record("Zero Fatal Exceptions / Crashes / ANRs Across All UI Flows", not has_fatal)
 

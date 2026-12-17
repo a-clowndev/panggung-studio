@@ -258,8 +258,8 @@ async def run_gauntlet():
     # B01: Binary audit
     await stage_b01_apk_binary_audit()
 
-    # Fresh app launch
-    adb("logcat", "-c")
+    # Fresh app launch (record timestamp instead of clearing logcat)
+    t_run_start = adb("shell", "date", "+'%m-%d %H:%M:%S.000'").stdout.strip().strip("'")
     adb("shell", "pm", "clear", "io.panggung.obs")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.CAMERA")
     adb("shell", "pm", "grant", "io.panggung.obs", "android.permission.RECORD_AUDIO")
@@ -615,7 +615,7 @@ async def run_gauntlet():
     )
 
     # B12: Global Zero Credential Leak & Zero Crash/ANR Logcat Audit
-    lc = adb("logcat", "-d").stdout
+    lc = adb("logcat", "-d", "-T", t_run_start).stdout
     leaks = []
     for label, secret in [("SRT_PASS", SRT_PASS), ("TOKEN1", token1), ("TOKEN2", token2)]:
         if secret and secret in lc:

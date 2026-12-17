@@ -159,7 +159,7 @@ async def run_srt_codec_test(ws, dev_ip, enc_id, expected_codec, port, rx_file):
 
 async def run_device_tests():
     dev_ip = detect_device_ip()
-    adb("logcat", "-c")
+    t_srt_start = adb("shell", "date", "+'%m-%d %H:%M:%S.000'").stdout.strip().strip("'")
 
     async with websockets.connect(WS_URL, open_timeout=10) as ws:
         await ws_auth(ws)
@@ -212,7 +212,7 @@ async def run_device_tests():
         await asyncio.sleep(2.0)
         await req(ws, "StopStream")
 
-    logs = adb("logcat", "-d").stdout
+    logs = adb("logcat", "-d", "-T", t_srt_start).stdout
     assert "Cert verify failed: 4" in logs, "Expected RTMPS hostname mismatch rejection (Cert verify failed: 4)!"
     assert "RTMP_TLS_LoadCerts: Failed" not in logs, "RTMPS CA loader failed!"
     print("  [PASS] RTMPS TLS Verification: invalid hostname rejected (Cert verify failed: 4) + valid CA chain passed!")
